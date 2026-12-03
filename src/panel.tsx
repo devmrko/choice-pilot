@@ -1,18 +1,24 @@
 import { atom, Badge, Button, Heading, Input, List, ListItem, on, plugin, read, Row, Select, set, Stack, Text, type PanelContext } from 'orca'
 import type { Mode, Session, Snapshot, State } from './protocol'
 const sessions = atom<Session[]>([]), states = atom<State[]>([])
-const selected = atom('session', ''), mode = atom<Mode>('mode', 'recommended'), preferred = atom('preferred', '')
+const selected = atom<Session | null>('session', null), mode = atom<Mode>('mode', 'recommended'), preferred = atom('preferred', '')
 const error = atom(''), pending = atom(false)
+let refreshVersion = 0
 function apply(result: Snapshot) { set(states, result.states); set(sessions, result.sessions) }
-function selectSession(key: string) {
-  const state = read(states).find(s => s.session.key === key)
-  set(selected, key); set(mode, state?.mode ?? 'recommended'); set(preferred, state?.preferred ?? ''); set(error, '')
+function selectSession(session: Session) {
+  const state = read(states).find(s => s.session.key === session.key)
+  set(selected, session); set(mode, state?.mode ?? 'recommended'); set(preferred, state?.preferred ?? ''); set(error, '')
 }
 async function refresh() {
-  try { apply(await plugin.request('pilot.get')) } catch (e) { set(error, String(e)) }
+  const version = ++refreshVersion
+  try {
+    const result = await plugin.request('pilot.get')
+    if (version === refreshVersion) apply(result)
+  } catch (e) { if (version === refreshVersion) set(error, String(e)) }
 }
 async function act(start: boolean) {
-  const key = read(selected)
+  const key = read(selected)?.key
+  if (!key) return
   set(pending, true); set(error, '')
   try {
     apply(start ? await plugin.request('pilot.start', { key, mode: read(mode), preferred: read(preferred) }) : await plugin.request('pilot.stop', { key }))
@@ -20,13 +26,17 @@ async function act(start: boolean) {
 }
 export function setup(ctx: PanelContext) {
   ctx.subscriptions.push(plugin.on('pilot.changed', value => set(states, value.states)))
-  ctx.subscriptions.push(on('workspace.changed', () => { set(selected, ''); void refresh() }))
+  ctx.subscriptions.push(on('workspace.changed', ({ context }) => {
+    const choice = read(selected)
+    if (context?.workspaceId && choice && context.workspaceId !== choice.workspaceId) set(selected, null)
+    void refresh()
+  }))
   void refresh()
 }
 export default function Panel() {
-  const key = read(selected), allStates = read(states)
+  const choice = read(selected), key = choice?.key, allStates = read(states)
   const current = allStates.find(s => s.session.key === key)
-  const session = read(sessions).find(s => s.key === key) ?? current?.session
+  const session = read(sessions).find(s => s.key === key) ?? current?.session ?? choice
   const running = current?.enabled ?? false, locked = running || read(pending)
   const count = allStates.filter(s => s.enabled).length
   if (!key || !session) {
@@ -37,7 +47,7 @@ export default function Panel() {
       <Text muted size="xs">세션을 선택해 규칙과 실행 상태를 설정하세요.</Text>
       <List label="세션 목록">{visible.map(s => {
         const enabled = allStates.find(state => state.session.key === s.key)?.enabled
-        return <ListItem key={s.key} title={s.title} description={`${enabled ? '실행 중' : '중지'} · ${s.sessionId ? '에이전트 세션' : '일반 터미널'}`} icon={enabled ? 'play' : 'pause'} onPress={() => selectSession(s.key)} />
+        return <ListItem key={s.key} title={s.title} description={`${enabled ? '실행 중' : '중지'} · ${s.sessionId ? '에이전트 세션' : '일반 터미널'}`} icon={enabled ? 'play' : 'pause'} onPress={() => selectSession(s)} />
       })}</List>
       {!visible.length && <Text>현재 작업공간에 제어할 터미널 세션이 없습니다.</Text>}
       <Button variant="ghost" onPress={refresh}>목록 새로고침</Button>
@@ -45,7 +55,7 @@ export default function Panel() {
     </Stack>
   }
   return <Stack gap="md">
-    <Button variant="ghost" onPress={() => set(selected, '')}>세션 목록으로</Button>
+    <Button variant="ghost" onPress={() => set(selected, null)}>세션 목록으로</Button>
     <Row justify="between"><Heading>세션 자동 선택</Heading><Badge tone={running ? 'accent' : 'neutral'}>{running ? '실행 중' : '중지'}</Badge></Row>
     <Text>{session.title}</Text>
     <Text muted size="xs">{session.sessionId ? `세션 ${session.sessionId.slice(0, 12)}` : '일반 터미널 · 에이전트가 시작되면 자동 중지'}</Text>
