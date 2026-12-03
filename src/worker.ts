@@ -1,10 +1,12 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Config, Session, Snapshot, State } from './protocol'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { parseMenu, choose } from './choices'
+import { History } from './history'
+import { selectionReason } from './reason'
 type Entry = { state: State; generation: number; busy: boolean }
 let dispose: (() => void) | undefined
-export default function activate(orca: OrcaWorkerApi): void {
+export default function activate(orca: OrcaWorkerApi, history = new History()): void {
   const entries = new Map<string, Entry>()
   let epoch = 0
   const states = () => [...entries.values()].map(e => ({ ...e.state, session: { ...e.state.session } }))
@@ -46,6 +48,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     entry.busy = true
     const token = entry.generation, config = { ...entry.state }
     const active = () => entry.state.enabled && token === entry.generation
+    let attemptId: string | undefined, sending = false
     try {
       const bound = await identity(entry)
       if (!active()) return
@@ -76,16 +79,29 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Save before send: an ambiguous input result is never retried.
       await orca.storage.set(storageKey, fingerprint)
       if (!active()) return
+      attemptId = randomUUID()
+      history.add({ attemptId, createdAt: new Date().toISOString(), sessionKey: config.session.key,
+        sessionTitle: config.session.title, choiceNumber: choice.number, choiceTitle: choice.text,
+        ...selectionReason(lines, config), mode: config.mode, outcome: 'pending' })
+      if (!active()) { history.mark(attemptId, 'cancelled'); return }
+      sending = true
       const result = await orca.host.call('terminal.sendText', { terminalId: config.session.terminalId, text: choice.number, enter: true })
+      history.mark(attemptId, result.accepted ? 'accepted' : 'rejected')
+      orca.panels.post('pilot.historyChanged', { updated: true })
       if (!active()) return
       if (!result.accepted) { await stop(entry, '입력이 수락되지 않아 중지했습니다. 터미널을 확인하세요.'); return }
       entry.state.lastChoice = `${choice.number}번 · ${choice.text.slice(0, 160)}`
       entry.state.message = '선택을 입력했습니다. 다음 질문을 기다립니다.'; await publish()
     } catch (error) {
+      if (attemptId) {
+        try { history.mark(attemptId, sending ? 'unknown' : 'cancelled'); orca.panels.post('pilot.historyChanged', { updated: true }) }
+        catch (historyError) { orca.log('선택 이력 결과 갱신 실패: ' + String(historyError)) }
+      }
       if (active()) await stop(entry, `오류로 중지했습니다: ${error instanceof Error ? error.message : String(error)}`)
     } finally { entry.busy = false }
   }
   orca.panels.handle('pilot.get', snapshot)
+  orca.panels.handle('pilot.history', query => history.page(query))
   orca.panels.handle('pilot.start', async (input: Config & { key: string }) => {
     const startEpoch = epoch
     if (!input || !['recommended', 'contains', 'first', 'second'].includes(input.mode) || typeof input.preferred !== 'string') throw new Error('선택 규칙을 확인하세요.')
@@ -119,6 +135,6 @@ export default function activate(orca: OrcaWorkerApi): void {
     void Promise.all([...entries.values()].map(tick)).catch(error => orca.log(String(error)))
   }, 2000)
   timer.unref()
-  dispose = () => { epoch++; clearInterval(timer); for (const e of entries.values()) { e.generation++; e.state.enabled = false } }
+  dispose = () => { epoch++; clearInterval(timer); for (const e of entries.values()) { e.generation++; e.state.enabled = false }; history.close() }
 }
 export function deactivate(): void { dispose?.(); dispose = undefined }

@@ -1,6 +1,33 @@
 import { assert, mockHost, mount, test } from 'orca/testing'
 import type { Snapshot, State } from './protocol'
 import * as panel from './panel'
+test('history shows Reason and choice with pagination and session filter', async () => {
+  const requests: { page: number; anchor?: number; sessionKey?: string }[] = []
+  const host = mockHost({ requests: {
+    'pilot.get': () => ({ sessions: [], states: [] }),
+    'pilot.history': input => {
+      requests.push(input)
+      return { page: input.page, pageSize: 20, total: input.sessionKey ? 1 : 21, anchor: 21,
+        items: [{ id: input.page === 1 ? 21 : 1, attemptId: 'x', createdAt: '2026-12-03T00:00:00Z', sessionKey: 's', sessionTitle: 'History session',
+          choiceNumber: '2', choiceTitle: input.page === 1 ? 'Continue' : 'Earlier choice', reason: 'Verify selected records.', reasonSource: 'screen', mode: 'recommended', outcome: 'accepted' }] }
+    }
+  } })
+  const view = await mount(panel, { host })
+  try {
+    await view.press({ text: '선택 이력' })
+    assert.ok(view.find({ text: '2번 · Continue' }), JSON.stringify(view.tree()))
+    assert.ok(view.find({ text: 'Reason: Verify selected records.' }))
+    await view.press({ text: '다음' })
+    assert.equal(requests.at(-1)?.page, 2); assert.equal(requests.at(-1)?.anchor, 21)
+    assert.ok(view.find({ text: '2번 · Earlier choice' }))
+    await view.press({ text: '이 세션만 보기' })
+    assert.equal(requests.at(-1)?.sessionKey, 's'); assert.equal(requests.at(-1)?.page, 1)
+    assert.equal(view.find({ text: '다음' })?.disabled, true)
+    await view.press({ text: '돌아가기' })
+    assert.ok(view.find({ text: '자동 선택' }))
+    assert.deepEqual(view.errors, []); assert.deepEqual(view.refusals, [])
+  } finally { await view.unmount() }
+})
 test('same-workspace updates keep detail and draft; a real workspace switch returns to list', async () => {
   let sessions = [{ key: 'a', workspaceId: 'w', terminalId: 't', sessionId: 's', title: 'Session a' }]
   const host = mockHost({ requests: { 'pilot.get': () => ({ sessions, states: [] }) } })

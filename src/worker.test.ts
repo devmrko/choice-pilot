@@ -1,5 +1,8 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import * as main from './worker'
+import * as workerModule from './worker'
+import { History } from './history'
+import type { OrcaWorkerApi } from 'orca/worker'
+const main = { default: (orca: OrcaWorkerApi) => workerModule.default(orca, new History(':memory:')), deactivate: workerModule.deactivate }
 const lines = ['어떻게 진행할까요?', '1. 중지', '2. 계속 진행 (권장)', '번호를 선택하세요:']
 const context = { workspaceId: 'w1', branch: 'main', displayName: 'Demo', terminals: [{ id: 't1', title: 'A' }, { id: 't2', title: 'B' }] }
 const agent = (terminalId = 't1', sessionId = 's1') => ({ terminalId, sessionId, title: sessionId, agent: 'claude', state: 'waiting', stateStartedAt: 0 })
@@ -24,6 +27,10 @@ test('each session has independent rules, duplicate suppression and stop', async
     assert.deepEqual(host.callsOf('terminal.sendText'), [
       { terminalId: 't1', text: '2', enter: true }, { terminalId: 't2', text: '1', enter: true }
     ])
+    const records = await worker.request('pilot.history', { page: 1 })
+    assert.equal(records.total, 2)
+    assert.equal(records.items[0].outcome, 'accepted')
+    assert.equal(records.items[0].reasonSource, 'rule')
     await worker.request('pilot.stop', { key: key() })
     const snapshot = await worker.request('pilot.get')
     assert.equal(snapshot.states.find(s => s.session.key === key())?.enabled, false)
@@ -78,6 +85,7 @@ test('ambiguous send fails once and is not retried after rearming or worker rest
   try {
     await worker.request('pilot.start', config); await worker.emit('agent.status.changed', event())
     assert.equal((await worker.request('pilot.get')).states[0].enabled, false)
+    assert.equal((await worker.request('pilot.history', { page: 1 })).items[0].outcome, 'unknown')
     await worker.deactivate(); worker = await mountWorker(main, { host })
     assert.equal((await worker.request('pilot.get')).states.length, 0)
     await worker.request('pilot.start', config); await worker.emit('agent.status.changed', event())
