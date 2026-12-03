@@ -1,0 +1,62 @@
+{
+  "manifestVersion": 2,
+  "id": "choice-pilot",
+  "name": "Choice Pilot",
+  "version": "0.1.0",
+  "description": "에이전트 세션마다 규칙을 정해 터미널의 번호 선택지에 자동 응답합니다.",
+  "repository": "https://github.com/devmrko/choice-pilot",
+  "homepage": "https://github.com/devmrko/choice-pilot",
+  "engines": {
+    "orca": ">=1.4.286"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "choice-pilot",
+        "title": "Choice Pilot",
+        "icon": "zap",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "commands": [
+      {
+        "id": "stop",
+        "title": "Choice Pilot: 중지"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "status",
+        "text": "선택 자동화: 중지",
+        "command": "stop"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "terminal:read"
+    },
+    {
+      "kind": "terminal:send"
+    }
+  ],
+  "license": "MIT"
+}

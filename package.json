@@ -1,0 +1,20 @@
+{
+  "name": "choice-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Rule-based numbered-choice automation for Orca terminals",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "demo": "node examples/demo.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  }
+}
