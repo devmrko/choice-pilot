@@ -9,6 +9,40 @@ const agent = (terminalId = 't1', sessionId = 's1') => ({ terminalId, sessionId,
 const event = (terminalId = 't1') => ({ workspaceId: 'w1', paneKey: terminalId, terminalId, state: 'waiting' as const, receivedAt: 1 })
 const key = (sessionId = 's1', terminalId = 't1') => `agent:w1:${sessionId}:${terminalId}`
 const config = { key: key(), mode: 'recommended' as const, preferred: '' }
+test('the identical question is answered again after the previous window closes', async () => {
+  let time = 100
+  const host = hostWith()
+  const module = { default: (orca: OrcaWorkerApi) => workerModule.default(orca, new History(':memory:'),
+    terminalId => orca.host.call('terminal.read', { terminalId, maxLines: 80 }), () => time), deactivate: workerModule.deactivate }
+  const worker = await mountWorker(module, { host })
+  try {
+    await worker.request('pilot.start', config)
+    await worker.emit('agent.status.changed', event())
+    await worker.emit('agent.status.changed', event())
+    assert.equal(host.callsOf('terminal.sendText').length, 1)
+    host.respond('terminal.read', { lines: ['Running the task', 'Progress: 1/2'], truncated: false })
+    await worker.emit('agent.status.changed', event())
+    time += 2000
+    await worker.emit('agent.status.changed', event())
+    host.respond('terminal.read', { lines, truncated: false })
+    await worker.emit('agent.status.changed', event())
+    assert.equal(host.callsOf('terminal.sendText').length, 2)
+    assert.equal((await worker.request('pilot.history', { page: 1 })).total, 2)
+    await worker.emit('agent.status.changed', event())
+    assert.equal(host.callsOf('terminal.sendText').length, 2)
+  } finally { await worker.deactivate() }
+})
+test('a transient blank frame does not unlock a still-visible question', async () => {
+  const host = hostWith(), worker = await mountWorker(main, { host })
+  try {
+    await worker.request('pilot.start', config); await worker.emit('agent.status.changed', event())
+    host.respond('terminal.read', { lines: [], truncated: false })
+    await worker.emit('agent.status.changed', event())
+    host.respond('terminal.read', { lines, truncated: false })
+    await worker.emit('agent.status.changed', event())
+    assert.equal(host.callsOf('terminal.sendText').length, 1)
+  } finally { await worker.deactivate() }
+})
 test('a verified input menu works when Orca still reports the agent as working', async () => {
   const host = hostWith({ 'agents.list': { agents: [{ ...agent(), state: 'working' }] } })
   const worker = await mountWorker(main, { host })

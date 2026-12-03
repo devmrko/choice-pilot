@@ -1,13 +1,13 @@
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Config, Session, Snapshot, State } from './protocol'
 import { createHash, randomUUID } from 'node:crypto'
-import { parseMenu, choose } from './choices'
+import { parseMenu, choose, hasPendingMenu } from './choices'
 import { History } from './history'
 import { selectionReason } from './reason'
 import { readScreen, type ScreenReader } from './screen'
-type Entry = { state: State; generation: number; busy: boolean }
+type Entry = { state: State; generation: number; busy: boolean; absentSince: number | null }
 let dispose: (() => void) | undefined
-export default function activate(orca: OrcaWorkerApi, history = new History(), read: ScreenReader = readScreen): void {
+export default function activate(orca: OrcaWorkerApi, history = new History(), read: ScreenReader = readScreen, now = Date.now): void {
   const entries = new Map<string, Entry>()
   let epoch = 0
   const states = () => [...entries.values()].map(e => ({ ...e.state, session: { ...e.state.session } }))
@@ -57,11 +57,22 @@ export default function activate(orca: OrcaWorkerApi, history = new History(), r
       const { lines } = await read(config.session.terminalId)
       if (!active()) return
       const menu = parseMenu(lines)
+      const storageKey = 'attempt:' + createHash('sha256').update(config.session.key).digest('hex')
       if (!menu) {
+        // A completed prompt may reappear verbatim later. Clear its occurrence lock
+        // only after two nonempty frames without a pending menu, separated in time.
+        if (!hasPendingMenu(lines) && lines.filter(line => line.trim()).length >= 2) {
+          if (entry.absentSince === null) entry.absentSince = now()
+          else if (entry.absentSince >= 0 && now() - entry.absentSince >= 1500) {
+            await orca.storage.delete(storageKey)
+            entry.absentSince = -1
+          }
+        } else entry.absentSince = null
         const message = '현재 화면에서 지원하는 번호 선택지를 찾지 못했습니다.'
         if (entry.state.message !== message) { entry.state.message = message; await publish() }
         return
       }
+      entry.absentSince = null
       const choice = choose(menu, config)
       if (!choice) {
         if (entry.state.message !== '규칙에 맞는 항목이 하나로 정해지지 않아 대기 중입니다.') {
@@ -69,9 +80,13 @@ export default function activate(orca: OrcaWorkerApi, history = new History(), r
         }
         return
       }
-      const fingerprint = createHash('sha256').update(menu.context).digest('hex')
-      const storageKey = 'attempt:' + createHash('sha256').update(config.session.key).digest('hex')
-      if (await orca.storage.get(storageKey) === fingerprint || !active()) return
+      const fingerprint = createHash('sha256').update(menu.context.replace(/\s+/g, '')).digest('hex')
+      if (!active()) return
+      if (await orca.storage.get(storageKey) === fingerprint) {
+        const message = '현재 질문에는 이미 입력했습니다. 창이 닫히거나 새 질문이 나타나는지 확인 중입니다.'
+        if (entry.state.message !== message) { entry.state.message = message; await publish() }
+        return
+      }
       const fresh = await read(config.session.terminalId)
       const current = parseMenu(fresh.lines)
       if (!active() || !current || current.context !== menu.context) return
@@ -113,7 +128,7 @@ export default function activate(orca: OrcaWorkerApi, history = new History(), r
     if (input.mode === 'contains' && !input.preferred.trim()) throw new Error('찾을 문구를 입력하세요.')
     const old = entries.get(session.key)
     if (old) { old.generation++; old.state.enabled = false }
-    entries.set(session.key, { generation: 0, busy: false, state: {
+    entries.set(session.key, { generation: 0, busy: false, absentSince: null, state: {
       session, mode: input.mode, preferred: input.preferred.trim(), enabled: true, message: '번호 선택지를 기다립니다.', lastChoice: old?.state.lastChoice ?? ''
     } })
     await publish(); return snapshot()

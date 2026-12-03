@@ -8,10 +8,16 @@ test('selects the recommended option, including changed recommendation numbers',
     [['고르세요?', '1) 계속 (권장)', '2) 중지'], '1'],
     [['Select?', '[1] A', '[2] B (추천)'], '2']
   ]) assert.equal(choose(parseMenu(lines), config)?.number, expected)
+  assert.ok(parseMenu(['How should this continue?', '1. Continue', '2. Cancel', 'Select a number:']))
 })
 test('only the latest complete menu is considered', () => {
   const menu = parseMenu(['1. Old log', '3. Old log', 'Finished', 'Choose?', '1. A', '2. B (Recommended)'])
   assert.equal(choose(menu, config)?.number, '2')
+})
+test('different commands with the same last three lines remain different questions', () => {
+  const frame = command => ['Would you like to run the following command?', 'Reason: Check progress.',
+    '$ python script.py', command, 'finally:', '  close()', 'PY', '1. Yes, proceed', '2. No', 'Press enter to confirm']
+  assert.notEqual(parseMenu(frame('check_a()')).context, parseMenu(frame('check_b()')).context)
 })
 test('wrapped numbered entries in a rendered approval screen are recognized', () => {
   const menu = parseMenu(['Would you like to run the following command?', 'Environment: local',
