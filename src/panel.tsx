@@ -105,6 +105,6 @@ export default function Panel() {
     <Button variant="ghost" onPress={() => openHistory(key)}>이 세션 선택 이력</Button>
     <Text>{read(error) || current?.message || '이 세션에 적용할 규칙을 정하세요.'}</Text>
     {current?.lastChoice && <Text>최근 선택: {current.lastChoice}</Text>}
-    <Text muted size="xs">세션별로 독립 실행합니다. 항목이 하나로 정해지면 번호와 Enter를 입력합니다. 실행 권한 승인은 에이전트의 Auto 설정을 사용하세요.</Text>
+    <Text muted size="xs">이 세션의 현재 화면에서 항목을 확인해 번호와 Enter를 입력합니다. 자동 검토 거절과 폴더 신뢰 화면은 처리하지 않습니다.</Text>
   </Stack>
 }

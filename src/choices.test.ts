@@ -17,7 +17,7 @@ test('ambiguous and missing preferences wait; other rules work', () => {
 test('logs, old menus, permission requests and malformed lists never trigger', () => {
   for (const lines of [
     ['Steps', '1. Build', '2. Test'], ['Choose?', '1. A', '2. B', 'Done', '$'],
-    ['Allow command? Permission required', '1. Yes', '2. No'], ['Choose?', '1. A', '3. B'],
+    ['Automatic approval denied. Choose?', '1. Yes', '2. No'], ['Choose?', '1. A', '3. B'],
     ['Choose?', '1. A'], ['Choose?', '1. A', 'output in between', '2. B']
   ]) assert.equal(parseMenu(lines), null)
 })

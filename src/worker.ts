@@ -4,9 +4,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { parseMenu, choose } from './choices'
 import { History } from './history'
 import { selectionReason } from './reason'
+import { readScreen, type ScreenReader } from './screen'
 type Entry = { state: State; generation: number; busy: boolean }
 let dispose: (() => void) | undefined
-export default function activate(orca: OrcaWorkerApi, history = new History()): void {
+export default function activate(orca: OrcaWorkerApi, history = new History(), read: ScreenReader = readScreen): void {
   const entries = new Map<string, Entry>()
   let epoch = 0
   const states = () => [...entries.values()].map(e => ({ ...e.state, session: { ...e.state.session } }))
@@ -53,12 +54,14 @@ export default function activate(orca: OrcaWorkerApi, history = new History()): 
       const bound = await identity(entry)
       if (!active()) return
       if (!bound.valid) { await stop(entry, '세션이 변경되거나 종료되어 중지했습니다.'); return }
-      if (!bound.ready) return
-      const params = { terminalId: config.session.terminalId, maxLines: 80 }
-      const { lines } = await orca.host.call('terminal.read', params)
+      const { lines } = await read(config.session.terminalId)
       if (!active()) return
       const menu = parseMenu(lines)
-      if (!menu) return
+      if (!menu) {
+        const message = '현재 화면에서 지원하는 번호 선택지를 찾지 못했습니다.'
+        if (entry.state.message !== message) { entry.state.message = message; await publish() }
+        return
+      }
       const choice = choose(menu, config)
       if (!choice) {
         if (entry.state.message !== '규칙에 맞는 항목이 하나로 정해지지 않아 대기 중입니다.') {
@@ -69,13 +72,12 @@ export default function activate(orca: OrcaWorkerApi, history = new History()): 
       const fingerprint = createHash('sha256').update(menu.context).digest('hex')
       const storageKey = 'attempt:' + createHash('sha256').update(config.session.key).digest('hex')
       if (await orca.storage.get(storageKey) === fingerprint || !active()) return
-      const fresh = await orca.host.call('terminal.read', params)
+      const fresh = await read(config.session.terminalId)
       const current = parseMenu(fresh.lines)
       if (!active() || !current || current.context !== menu.context) return
       const beforeSend = await identity(entry)
       if (!active()) return
       if (!beforeSend.valid) { await stop(entry, '세션이 변경되어 중지했습니다.'); return }
-      if (!beforeSend.ready) return
       // Save before send: an ambiguous input result is never retried.
       await orca.storage.set(storageKey, fingerprint)
       if (!active()) return
